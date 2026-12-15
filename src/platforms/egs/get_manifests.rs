@@ -170,9 +170,11 @@ fn parse_installations_reader<R: BufRead>(
                 .get(&r.item_id)
                 .cloned()
                 .or_else(|| {
-                    Path::new(&r.dir)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
+                    r.dir
+                        .trim_end_matches(['/', '\\'])
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .map(str::to_string)
                 })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| r.artifact_id.clone());
