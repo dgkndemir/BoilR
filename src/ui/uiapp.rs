@@ -7,7 +7,7 @@ use tokio::{
     sync::watch::{self, Receiver},
 };
 
-use boilr_core::update_check::UpdateStatus;
+use boilr_core::update_check::{check_for_updates, UpdateStatus};
 
 use crate::{
     platforms::{
@@ -78,6 +78,11 @@ impl MyEguiApp {
         let platforms = get_platforms();
         let steam_users = get_shortcuts_paths(&settings.steam).unwrap_or_default();
         let games_to_sync = create_games_to_sync(&mut runtime, &platforms);
+        let (update_tx, update_status) = watch::channel(FetchStatus::Fetching);
+        runtime.spawn(async move {
+            let result = check_for_updates(super::ui_settings::VERSION).await;
+            let _ = update_tx.send(FetchStatus::Fetched(result));
+        });
         Ok(Self {
             selected_menu: Menues::Import,
             settings,
@@ -91,7 +96,7 @@ impl MyEguiApp {
             current_edit: Option::None,
             platforms,
             steam_users,
-            update_status: watch::channel(FetchStatus::NeedsFetched).1,
+            update_status,
         })
     }
 
@@ -251,6 +256,19 @@ impl App for MyEguiApp {
                             eprintln!("Failed to save settings: {err:?}");
                         }
                     }
+                });
+        }
+
+        if let FetchStatus::Fetched(Ok(UpdateStatus::UpdateAvailable { latest_tag, url })) =
+            &*self.update_status.borrow()
+        {
+            egui::TopBottomPanel::top("Update Banner")
+                .frame(frame)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(LIGHT_ORANGE, format!("Update available: {latest_tag}"));
+                        ui.hyperlink_to("Download", url);
+                    });
                 });
         }
 

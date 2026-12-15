@@ -10,7 +10,7 @@ use super::{
     MyEguiApp,
 };
 pub const SECTION_SPACING: f32 = 25.0;
-const VERSION: &str = match option_env!("BOILR_VERSION") {
+pub(crate) const VERSION: &str = match option_env!("BOILR_VERSION") {
     Some(v) if !v.is_empty() => v,
     _ => env!("CARGO_PKG_VERSION"),
 };
