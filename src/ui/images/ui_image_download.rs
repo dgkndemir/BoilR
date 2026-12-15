@@ -144,10 +144,13 @@ impl MyEguiApp {
 
     /// Poll for async name search results from background task
     fn poll_name_search(&mut self) {
-        if let FetchStatus::Fetched(results) = &*self.image_selected_state.name_search.borrow() {
-            if self.image_selected_state.possible_names.is_none() {
-                self.image_selected_state.possible_names = Some(results.clone());
-            }
+        let fetched = match &*self.image_selected_state.name_search.borrow() {
+            FetchStatus::Fetched(results) => Some(results.clone()),
+            _ => None,
+        };
+        if let Some(results) = fetched {
+            self.image_selected_state.possible_names = Some(results);
+            self.image_selected_state.name_search = watch::channel(FetchStatus::NeedsFetched).1;
         }
     }
 
