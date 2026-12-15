@@ -65,7 +65,10 @@ pub fn sync_shortcuts(
     sender: &mut Option<Sender<SyncProgress>>,
     renames: &HashMap<u32, String>,
 ) -> eyre::Result<Vec<SteamUsersInfo>> {
-    let userinfo_shortcuts = get_shortcuts_paths(&settings.steam)?;
+    let userinfo_shortcuts = filter_selected_users(
+        get_shortcuts_paths(&settings.steam)?,
+        &settings.steam.selected_users,
+    );
     let flatpak_steam = is_flatpak_steam(&settings.steam);
     if flatpak_steam {
         println!(
@@ -233,6 +236,14 @@ fn keep_steam_fields(
             shortcut.allow_overlay = old.allow_overlay;
             shortcut.allow_desktop_config = old.allow_desktop_config;
             shortcut.is_hidden = old.is_hidden;
+            if !old.icon.is_empty() && Path::new(&old.icon).exists() && shortcut.icon.is_empty() {
+                shortcut.icon = old.icon.clone();
+            }
+            for tag in &old.tags {
+                if !shortcut.tags.contains(tag) {
+                    shortcut.tags.push(tag.clone());
+                }
+            }
         }
     }
 }
@@ -254,8 +265,11 @@ fn remove_old_shortcuts(shortcut_info: &mut ShortcutInfo) {
 }
 
 pub fn fix_all_shortcut_icons(settings: &Settings) -> eyre::Result<()> {
-    let mut userinfo_shortcuts = get_shortcuts_paths(&settings.steam)
-        .map_err(|e| eyre::format_err!("Could not find steam shortcuts; {e}"))?;
+    let mut userinfo_shortcuts = filter_selected_users(
+        get_shortcuts_paths(&settings.steam)
+            .map_err(|e| eyre::format_err!("Could not find steam shortcuts; {e}"))?,
+        &settings.steam.selected_users,
+    );
     for user in userinfo_shortcuts.iter_mut() {
         let shortcut_info = get_shortcuts_for_user(user);
         if let Ok(mut shortcut_info) = shortcut_info {
@@ -297,17 +311,32 @@ fn fix_shortcut_icons(
     let mut has_changes = false;
     for shortcut in shortcuts {
         let app_id = shortcut.app_id;
-        let icon_exsists = Path::new(&shortcut.icon).exists() && !shortcut.icon.is_empty();
         for ext in ["ico", "png", "jpg", "webp"] {
             let path = image_folder.join(image_type.file_name(app_id, ext));
-            if !icon_exsists && path.exists() {
-                shortcut.icon = path.to_string_lossy().to_string();
-                has_changes = true;
+            if path.exists() {
+                let path_str = path.to_string_lossy().to_string();
+                if shortcut.icon != path_str {
+                    shortcut.icon = path_str;
+                    has_changes = true;
+                }
                 break;
             }
         }
     }
     has_changes
+}
+
+fn filter_selected_users(
+    users: Vec<SteamUsersInfo>,
+    selected_users: &[String],
+) -> Vec<SteamUsersInfo> {
+    if selected_users.is_empty() {
+        return users;
+    }
+    users
+        .into_iter()
+        .filter(|u| selected_users.contains(&u.user_id))
+        .collect()
 }
 
 fn write_shortcut_collections<S: AsRef<str>>(

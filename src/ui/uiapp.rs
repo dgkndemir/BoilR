@@ -16,6 +16,7 @@ use crate::{
     },
     renames::load_rename_map,
     settings::{save_settings, Settings},
+    steam::{get_shortcuts_paths, SteamUsersInfo},
     sync::SyncProgress,
 };
 
@@ -66,6 +67,7 @@ pub struct MyEguiApp {
     pub(crate) rename_map: HashMap<u32, String>,
     pub(crate) current_edit: Option<u32>,
     pub(crate) platforms: Platforms,
+    pub(crate) steam_users: Vec<SteamUsersInfo>,
     pub(crate) update_status: Receiver<FetchStatus<Result<UpdateStatus, String>>>,
 }
 
@@ -74,6 +76,7 @@ impl MyEguiApp {
         let mut runtime = Runtime::new()?;
         let settings = Settings::new()?;
         let platforms = get_platforms();
+        let steam_users = get_shortcuts_paths(&settings.steam).unwrap_or_default();
         let games_to_sync = create_games_to_sync(&mut runtime, &platforms);
         Ok(Self {
             selected_menu: Menues::Import,
@@ -87,6 +90,7 @@ impl MyEguiApp {
             rename_map: load_rename_map(),
             current_edit: Option::None,
             platforms,
+            steam_users,
             update_status: watch::channel(FetchStatus::NeedsFetched).1,
         })
     }
