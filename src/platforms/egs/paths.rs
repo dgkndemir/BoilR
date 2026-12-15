@@ -4,7 +4,9 @@ use std::path::PathBuf;
 pub struct EpicPaths {
     pub(crate) launcher_path: PathBuf,
     pub(crate) compat_folder_path: Option<PathBuf>,
-    pub(crate) manifest_folder_path: PathBuf,
+    pub(crate) manifest_folder_path: Option<PathBuf>,
+    pub(crate) installations_jsonl_path: Option<PathBuf>,
+    pub(crate) catalog_cache_path: Option<PathBuf>,
 }
 
 pub fn get_locations() -> Option<EpicPaths> {
@@ -69,7 +71,9 @@ mod unix {
                                 return Some(EpicPaths {
                                     launcher_path,
                                     compat_folder_path: Some(dir.path()),
-                                    manifest_folder_path,
+                                    manifest_folder_path: Some(manifest_folder_path),
+                                    installations_jsonl_path: None,
+                                    catalog_cache_path: None,
                                 });
                             }
                         }
@@ -88,81 +92,167 @@ mod windows {
         env,
         path::{Path, PathBuf},
     };
+    use winreg::{enums::*, RegKey};
 
-    fn manifest_location_from_registry() -> Option<PathBuf> {
-        use winreg::enums::*;
-        use winreg::RegKey;
-
-        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        if let Ok(launcher) =
-            hklm.open_subkey("SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher")
-        {
-            let path_string: Result<String, _> = launcher.get_value("AppDataPath");
-            if let Ok(path_string) = path_string {
-                let path = Path::new(&path_string).join("Manifests");
-                if path.exists() {
-                    return Some(path);
-                }
-            }
-        }
-        None
+    fn read_app_data_path(root: &RegKey, subkey: &str) -> Option<PathBuf> {
+        let key = root.open_subkey(subkey).ok()?;
+        let path_string: String = key.get_value("AppDataPath").ok()?;
+        let path = PathBuf::from(path_string);
+        path.exists().then_some(path)
     }
 
-    fn guess_default_launcher_location() -> PathBuf {
-        let key = "SYSTEMDRIVE";
-        let system_drive = env::var(key).unwrap_or_else(|_| String::from("c:"));
-        Path::new(format!("{}\\", system_drive).as_str())
+    fn candidate_app_data_dirs() -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+
+        if let Some(p) = read_app_data_path(&hkcu, "SOFTWARE\\Epic Games\\EpicGamesLauncher") {
+            dirs.push(p);
+        }
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let p = Path::new(&local_app_data).join("com.epicgames.eglv2");
+            if p.exists() && !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+        if let Some(p) = read_app_data_path(
+            &hklm,
+            "SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher",
+        ) {
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+        let system_drive = env::var("SYSTEMDRIVE").unwrap_or_else(|_| String::from("C:"));
+        let legacy_default = Path::new(&format!("{}\\", system_drive))
+            .join("ProgramData")
+            .join("Epic")
+            .join("EpicGamesLauncher")
+            .join("Data");
+        if legacy_default.exists() && !dirs.contains(&legacy_default) {
+            dirs.push(legacy_default);
+        }
+        dirs
+    }
+
+    pub(super) fn extract_exe_path(command: &str) -> Option<PathBuf> {
+        let trimmed = command.trim();
+        let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+            rest.split('"').next()?
+        } else {
+            trimmed.split_whitespace().next()?
+        };
+        if exe_str.is_empty() {
+            return None;
+        }
+        Some(PathBuf::from(exe_str))
+    }
+
+    fn launcher_from_command_key(root: &RegKey, subkey: &str) -> Option<PathBuf> {
+        let key = root.open_subkey(subkey).ok()?;
+        let value: String = key.get_value("").ok()?;
+        extract_exe_path(&value).filter(|p| p.exists())
+    }
+
+    fn find_launcher_location() -> Option<PathBuf> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let command_subkey = "SOFTWARE\\Classes\\com.epicgames.launcher\\shell\\open\\command";
+
+        if let Some(p) = launcher_from_command_key(&hkcu, command_subkey) {
+            return Some(p);
+        }
+        if let Some(p) = launcher_from_command_key(&hklm, command_subkey) {
+            return Some(p);
+        }
+
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let p = Path::new(&local_app_data)
+                .join("Epic Games")
+                .join("Launcher")
+                .join("EpicGamesLauncher.exe");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+
+        let system_drive = env::var("SYSTEMDRIVE").unwrap_or_else(|_| String::from("C:"));
+        let legacy_default = Path::new(&format!("{}\\", system_drive))
             .join("Program Files (x86)")
             .join("Epic Games")
             .join("Launcher")
             .join("Portal")
             .join("Binaries")
             .join("Win64")
-            .join("EpicGamesLauncher.exe")
-    }
-
-    fn launcher_location_from_registry() -> Option<PathBuf> {
-        use winreg::enums::*;
-        use winreg::RegKey;
-
-        RegKey::predef(HKEY_LOCAL_MACHINE)
-            .open_subkey("SOFTWARE\\Classes\\com.epicgames.launcher\\shell\\open\\command")
-            .ok()
-            .and_then(|launcher| launcher.get_value("").ok())
-            .and_then(|value: String| {
-                value
-                    .get(1..value.len() - 4)
-                    .map(|path| Path::new(path).to_path_buf())
-            })
-            .filter(|path| path.exists())
-    }
-
-    fn guess_default_manifest_location() -> PathBuf {
-        let key = "SYSTEMDRIVE";
-        let system_drive = env::var(key).unwrap_or_else(|_| String::from("c:"));
-        Path::new(format!("{}\\", system_drive).as_str())
-            .join("ProgramData")
-            .join("Epic")
-            .join("EpicGamesLauncher")
-            .join("Data")
-            .join("Manifests")
+            .join("EpicGamesLauncher.exe");
+        legacy_default.exists().then_some(legacy_default)
     }
 
     pub fn get_locations() -> Option<EpicPaths> {
-        {
-            let manifest_folder_path =
-                manifest_location_from_registry().unwrap_or_else(guess_default_manifest_location);
-            let launcer_path =
-                launcher_location_from_registry().unwrap_or_else(guess_default_launcher_location);
-            if launcer_path.exists() && manifest_folder_path.exists() {
-                Some(EpicPaths {
-                    compat_folder_path: None,
-                    manifest_folder_path,
-                    launcher_path: launcer_path,
-                })
-            } else {
-                None
+        let launcher_path = find_launcher_location()?;
+
+        let mut manifest_folder_path = None;
+        let mut installations_jsonl_path = None;
+        let mut catalog_cache_path = None;
+
+        for dir in candidate_app_data_dirs() {
+            if installations_jsonl_path.is_none() {
+                let jsonl = dir.join("installations.jsonl");
+                if jsonl.exists() {
+                    installations_jsonl_path = Some(jsonl);
+                    let cache = dir.join("cache").join("prod").join("catalog-cache.json");
+                    if cache.exists() {
+                        catalog_cache_path = Some(cache);
+                    }
+                }
             }
+            if manifest_folder_path.is_none() {
+                let manifests = dir.join("Manifests");
+                if manifests.exists() {
+                    manifest_folder_path = Some(manifests);
+                }
+            }
+        }
+
+        if installations_jsonl_path.is_some() || manifest_folder_path.is_some() {
+            Some(EpicPaths {
+                launcher_path,
+                compat_folder_path: None,
+                manifest_folder_path,
+                installations_jsonl_path,
+                catalog_cache_path,
+            })
+        } else {
+            None
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::extract_exe_path;
+        use std::path::PathBuf;
+
+        #[test]
+        fn extracts_quoted_exe_with_quoted_arg() {
+            let cmd =
+                r#""C:\Users\user\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe" "%1""#;
+            assert_eq!(
+                extract_exe_path(cmd),
+                Some(PathBuf::from(
+                    r"C:\Users\user\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe"
+                ))
+            );
+        }
+
+        #[test]
+        fn extracts_quoted_exe_with_unquoted_arg() {
+            let cmd = r#""C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" %1"#;
+            assert_eq!(
+                extract_exe_path(cmd),
+                Some(PathBuf::from(
+                    r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"
+                ))
+            );
         }
     }
 }
