@@ -7,4 +7,6 @@ pub struct SteamSettings {
     pub optimize_for_big_picture: bool,
     pub stop_steam: bool,
     pub start_steam: bool,
+    #[serde(default)]
+    pub selected_users: Vec<String>,
 }
