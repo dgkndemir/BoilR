@@ -45,11 +45,11 @@ impl MyEguiApp {
     }
 
     fn render_update_check(&mut self, ui: &mut egui::Ui) {
-        let status = self.update_status.borrow().clone();
-        match status {
+        let mut trigger_check = false;
+        match &*self.update_status.borrow() {
             FetchStatus::NeedsFetched => {
                 if ui.button("Check for updates").clicked() {
-                    self.start_update_check();
+                    trigger_check = true;
                 }
             }
             FetchStatus::Fetching => {
@@ -60,7 +60,7 @@ impl MyEguiApp {
             FetchStatus::Fetched(Ok(UpdateStatus::UpToDate { latest_tag })) => {
                 ui.label(format!("Up to date ({latest_tag})"));
                 if ui.button("Check again").clicked() {
-                    self.start_update_check();
+                    trigger_check = true;
                 }
             }
             FetchStatus::Fetched(Ok(UpdateStatus::UpdateAvailable { latest_tag, url })) => {
@@ -70,9 +70,12 @@ impl MyEguiApp {
             FetchStatus::Fetched(Err(err)) => {
                 ui.colored_label(egui::Color32::RED, format!("Update check failed: {err}"));
                 if ui.button("Retry").clicked() {
-                    self.start_update_check();
+                    trigger_check = true;
                 }
             }
+        }
+        if trigger_check {
+            self.start_update_check();
         }
     }
 
