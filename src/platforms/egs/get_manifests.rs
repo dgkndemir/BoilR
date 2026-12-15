@@ -258,26 +258,25 @@ mod tests {
     #[test]
     fn parses_installations_jsonl_and_resolves_titles_and_dlc() {
         let jsonl = r#"{"version":1,"writtenAt":"2026-12-15T00:01:10Z","entries":4}
-{"installationId":"GAME1","complete":false,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"tld.exe"}
-{"installationId":"GAME1","complete":true,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"tld.exe"}
-{"installationId":"DLC1","complete":true,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"dlc_item","artifactId":"dlc_art","parentInstallationId":"GAME1","launchExecutable":""}
-{"installationId":"GAME2","complete":true,"dir":"D:\\Epic Games\\Control","platform":"Windows","namespace":"calluna","itemId":"item2","artifactId":"Calluna","launchExecutable":"Control.exe"}
-{"installationId":"INCOMPLETE","complete":false,"dir":"D:\\Epic Games\\Pending","platform":"Windows","namespace":"ns3","itemId":"item3","artifactId":"art3","launchExecutable":"pending.exe"}
+{"installationId":"GAME1","complete":false,"dir":"D:\\Games\\ExampleOne","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"game1.exe"}
+{"installationId":"GAME1","complete":true,"dir":"D:\\Games\\ExampleOne","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"game1.exe"}
+{"installationId":"DLC1","complete":true,"dir":"D:\\Games\\ExampleOne","platform":"Windows","namespace":"ns1","itemId":"dlc_item","artifactId":"dlc_art","parentInstallationId":"GAME1","launchExecutable":""}
+{"installationId":"GAME2","complete":true,"dir":"D:\\Games\\GameTwo","platform":"Windows","namespace":"ns2","itemId":"item2","artifactId":"art2","launchExecutable":"game2.exe"}
+{"installationId":"INCOMPLETE","complete":false,"dir":"D:\\Games\\Pending","platform":"Windows","namespace":"ns3","itemId":"item3","artifactId":"art3","launchExecutable":"pending.exe"}
 "#;
 
-        let titles = HashMap::from([(String::from("item1"), String::from("The Long Dark"))]);
+        let titles = HashMap::from([(String::from("item1"), String::from("Example Game One"))]);
         let items = parse_installations_reader(Cursor::new(jsonl), &titles);
 
-        let [first, second] = items.as_slice() else {
-            panic!("expected 2 items, got {}", items.len());
-        };
+        assert_eq!(items.len(), 2);
+        if let [first, second] = items.as_slice() {
+            assert_eq!(first.display_name, "Example Game One");
+            assert_eq!(first.launch_executable, "game1.exe");
+            assert!(first.expected_dlc.is_some());
 
-        assert_eq!(first.display_name, "The Long Dark");
-        assert_eq!(first.launch_executable, "tld.exe");
-        assert!(first.expected_dlc.is_some());
-
-        assert_eq!(second.display_name, "Control");
-        assert_eq!(second.launch_executable, "Control.exe");
-        assert!(second.expected_dlc.is_none());
+            assert_eq!(second.display_name, "GameTwo");
+            assert_eq!(second.launch_executable, "game2.exe");
+            assert!(second.expected_dlc.is_none());
+        }
     }
 }
