@@ -41,8 +41,8 @@ struct CatalogItem {
 pub(crate) fn get_egs_manifests(
     settings: &EpicGamesLauncherSettings,
 ) -> eyre::Result<Vec<ManifestItem>> {
-    let locations = super::get_locations()
-        .ok_or_else(|| eyre::format_err!("Manifests not found"))?;
+    let locations =
+        super::get_locations().ok_or_else(|| eyre::format_err!("Manifests not found"))?;
 
     let mut manifests = Vec::new();
     let mut last_error = None;
@@ -123,7 +123,11 @@ fn read_installations_jsonl(
     titles: &HashMap<String, String>,
 ) -> eyre::Result<Vec<ManifestItem>> {
     let file = File::open(path).map_err(|err| {
-        eyre::format_err!("Could not read installations at: {:?} error: {:?}", path, err)
+        eyre::format_err!(
+            "Could not read installations at: {:?} error: {:?}",
+            path,
+            err
+        )
     })?;
     Ok(parse_installations_reader(BufReader::new(file), titles))
 }
@@ -158,7 +162,9 @@ fn parse_installations_reader<R: BufRead>(
     order
         .into_iter()
         .filter_map(|id| latest_by_id.remove(&id))
-        .filter(|r| r.complete && r.parent_installation_id.is_none() && !r.launch_executable.is_empty())
+        .filter(|r| {
+            r.complete && r.parent_installation_id.is_none() && !r.launch_executable.is_empty()
+        })
         .map(|r| {
             let display_name = titles
                 .get(&r.item_id)

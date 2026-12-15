@@ -234,7 +234,8 @@ mod windows {
 
         #[test]
         fn extracts_quoted_exe_with_quoted_arg() {
-            let cmd = r#""C:\Users\user\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe" "%1""#;
+            let cmd =
+                r#""C:\Users\user\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe" "%1""#;
             assert_eq!(
                 extract_exe_path(cmd),
                 Some(PathBuf::from(
