@@ -25,7 +25,7 @@ toml = "^1.1.6"
 [package]
 edition = "2021"
 name = "boilr"
-version = "1.11.0"
+version = "1.11.2"
 
 [lib]
 name = "boilr"

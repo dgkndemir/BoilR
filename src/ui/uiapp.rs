@@ -7,6 +7,8 @@ use tokio::{
     sync::watch::{self, Receiver},
 };
 
+use boilr_core::update_check::UpdateStatus;
+
 use crate::{
     platforms::{
         get_platform_shortcuts, get_platforms, platform_sections, GamesPlatform, Platforms,
@@ -64,6 +66,7 @@ pub struct MyEguiApp {
     pub(crate) rename_map: HashMap<u32, String>,
     pub(crate) current_edit: Option<u32>,
     pub(crate) platforms: Platforms,
+    pub(crate) update_status: Receiver<FetchStatus<Result<UpdateStatus, String>>>,
 }
 
 impl MyEguiApp {
@@ -84,6 +87,7 @@ impl MyEguiApp {
             rename_map: load_rename_map(),
             current_edit: Option::None,
             platforms,
+            update_status: watch::channel(FetchStatus::NeedsFetched).1,
         })
     }
 

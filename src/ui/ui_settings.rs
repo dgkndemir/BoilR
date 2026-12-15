@@ -1,9 +1,12 @@
+use boilr_core::update_check::{check_for_updates, UpdateStatus};
 use copypasta::ClipboardProvider;
 use eframe::egui;
 use egui::ScrollArea;
+use tokio::sync::watch;
 
 use super::{
     ui_colors::{BACKGROUND_COLOR, EXTRA_BACKGROUND_COLOR},
+    ui_import_games::FetchStatus,
     MyEguiApp,
 };
 pub const SECTION_SPACING: f32 = 25.0;
@@ -34,8 +37,52 @@ impl MyEguiApp {
                     platform.render_ui(ui);
                     ui.add_space(SECTION_SPACING);
                 }
-                ui.label(format!("Version: {VERSION}"));
+                ui.horizontal(|ui| {
+                    ui.label(format!("Version: {VERSION}"));
+                    self.render_update_check(ui);
+                });
             });
+    }
+
+    fn render_update_check(&mut self, ui: &mut egui::Ui) {
+        let status = self.update_status.borrow().clone();
+        match status {
+            FetchStatus::NeedsFetched => {
+                if ui.button("Check for updates").clicked() {
+                    self.start_update_check();
+                }
+            }
+            FetchStatus::Fetching => {
+                ui.spinner();
+                ui.label("Checking for updates...");
+                ui.ctx().request_repaint();
+            }
+            FetchStatus::Fetched(Ok(UpdateStatus::UpToDate { latest_tag })) => {
+                ui.label(format!("Up to date ({latest_tag})"));
+                if ui.button("Check again").clicked() {
+                    self.start_update_check();
+                }
+            }
+            FetchStatus::Fetched(Ok(UpdateStatus::UpdateAvailable { latest_tag, url })) => {
+                ui.label(format!("Update available: {latest_tag}"));
+                ui.hyperlink_to("Download", url);
+            }
+            FetchStatus::Fetched(Err(err)) => {
+                ui.colored_label(egui::Color32::RED, format!("Update check failed: {err}"));
+                if ui.button("Retry").clicked() {
+                    self.start_update_check();
+                }
+            }
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        let (tx, rx) = watch::channel(FetchStatus::Fetching);
+        self.update_status = rx;
+        self.rt.spawn(async move {
+            let result = check_for_updates(VERSION).await;
+            let _ = tx.send(FetchStatus::Fetched(result));
+        });
     }
 
     fn render_steam_settings(&mut self, ui: &mut egui::Ui) {
