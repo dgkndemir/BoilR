@@ -128,11 +128,7 @@ impl MyEguiApp {
         .on_hover_text("Starts Steam is it is not running after the import");
         if !self.steam_users.is_empty() {
             ui.label("Sync to Steam accounts:");
-            let all_ids: Vec<String> = self
-                .steam_users
-                .iter()
-                .map(|u| u.user_id.clone())
-                .collect();
+            let all_ids: Vec<String> = self.steam_users.iter().map(|u| u.user_id.clone()).collect();
             for user_id in &all_ids {
                 let mut selected = self.settings.steam.selected_users.is_empty()
                     || self.settings.steam.selected_users.contains(user_id);
@@ -148,7 +144,10 @@ impl MyEguiApp {
                             self.settings.steam.selected_users.push(user_id.clone());
                         }
                     } else {
-                        self.settings.steam.selected_users.retain(|id| id != user_id);
+                        self.settings
+                            .steam
+                            .selected_users
+                            .retain(|id| id != user_id);
                     }
                 }
             }
