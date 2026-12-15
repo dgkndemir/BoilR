@@ -34,7 +34,11 @@ jobs:
         id: rust_cache
         uses: Swatinem/rust-cache@v2
       - name: Build Release Version
-        run: cargo build --release
+        shell: bash
+        run: |
+          export BOILR_VERSION="${GITHUB_REF_NAME#v.}"
+          export BOILR_VERSION="${BOILR_VERSION#v}"
+          cargo build --release
       - name: Prepare Release Asset
         shell: bash
         run: |
