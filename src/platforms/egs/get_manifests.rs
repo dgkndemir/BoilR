@@ -1,52 +1,196 @@
 use super::settings::EpicGamesLauncherSettings;
 use super::ManifestItem;
 
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::fs::{DirEntry, File};
-use std::io::BufReader;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallationRecord {
+    installation_id: String,
+    complete: bool,
+    dir: String,
+    namespace: String,
+    item_id: String,
+    artifact_id: String,
+    #[serde(default)]
+    launch_executable: String,
+    #[serde(default)]
+    parent_installation_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CatalogCache {
+    #[serde(default)]
+    items: HashMap<String, CatalogCacheEntry>,
+}
+
+#[derive(Deserialize)]
+struct CatalogCacheEntry {
+    item: Option<CatalogItem>,
+}
+
+#[derive(Deserialize)]
+struct CatalogItem {
+    title: Option<String>,
+}
 
 pub(crate) fn get_egs_manifests(
     settings: &EpicGamesLauncherSettings,
 ) -> eyre::Result<Vec<ManifestItem>> {
-    let locations = super::get_locations();
-    match locations {
-        Some(locations) => {
-            let manifest_dir_path = locations.manifest_folder_path;
-            let manifest_dir_result = std::fs::read_dir(&manifest_dir_path);
+    let locations = super::get_locations()
+        .ok_or_else(|| eyre::format_err!("Manifests not found"))?;
 
-            match manifest_dir_result {
-                Ok(manifest_dir) => {
-                    let mut manifests: Vec<ManifestItem> = manifest_dir
-                        .filter_map(|dir| dir.ok())
-                        .filter_map(|dir| {
-                            get_manifest_item(dir, locations.compat_folder_path.clone())
-                        })
-                        .filter(is_game_installed)
-                        .filter(is_game_launchable)
-                        .collect();
+    let mut manifests = Vec::new();
+    let mut last_error = None;
 
-                    manifests.sort_by_key(|m| m.dedupe_key());
-                    manifests.dedup_by_key(|m| m.dedupe_key());
-                    for manifest in &mut manifests {
-                        manifest.launcher_path = Some(locations.launcher_path.clone());
-                        manifest.compat_folder = locations.compat_folder_path.clone();
-                        if settings.safe_launch.contains(&manifest.display_name)
-                            || settings.safe_launch.contains(&manifest.get_key())
-                        {
-                            manifest.safe_launch = true;
-                        }
-                    }
-                    Ok(manifests)
-                }
-                Err(err) => Err(eyre::format_err!(
+    if let Some(installations_path) = locations.installations_jsonl_path.as_ref() {
+        let titles = locations
+            .catalog_cache_path
+            .as_deref()
+            .map(load_catalog_titles)
+            .unwrap_or_default();
+
+        match read_installations_jsonl(installations_path, &titles) {
+            Ok(items) => manifests.extend(items),
+            Err(err) => last_error = Some(err),
+        }
+    }
+
+    if let Some(manifest_dir_path) = locations.manifest_folder_path.as_ref() {
+        match std::fs::read_dir(manifest_dir_path) {
+            Ok(manifest_dir) => {
+                let items = manifest_dir
+                    .filter_map(|dir| dir.ok())
+                    .filter_map(|dir| get_manifest_item(dir, locations.compat_folder_path.clone()));
+                manifests.extend(items);
+            }
+            Err(err) => {
+                last_error = Some(eyre::format_err!(
                     "Could not read dir at: {:?} error: {:?}",
                     manifest_dir_path,
                     err
-                )),
+                ));
             }
         }
-        None => Err(eyre::format_err!("Manifests not found")),
     }
+
+    if manifests.is_empty() {
+        if let Some(err) = last_error {
+            return Err(err);
+        }
+    }
+
+    manifests.retain(|m| is_game_installed(m) && is_game_launchable(m));
+    manifests.sort_by_key(|m| m.dedupe_key());
+    manifests.dedup_by_key(|m| m.dedupe_key());
+    for manifest in &mut manifests {
+        manifest.launcher_path = Some(locations.launcher_path.clone());
+        manifest.compat_folder = locations.compat_folder_path.clone();
+        if settings.safe_launch.contains(&manifest.display_name)
+            || settings.safe_launch.contains(&manifest.get_key())
+        {
+            manifest.safe_launch = true;
+        }
+    }
+
+    Ok(manifests)
+}
+
+fn load_catalog_titles(path: &Path) -> HashMap<String, String> {
+    let Ok(file) = File::open(path) else {
+        return HashMap::new();
+    };
+    let reader = BufReader::new(file);
+    let Ok(cache) = serde_json::from_reader::<_, CatalogCache>(reader) else {
+        return HashMap::new();
+    };
+    cache
+        .items
+        .into_iter()
+        .filter_map(|(id, entry)| {
+            let title = entry.item?.title?.trim().to_string();
+            (!title.is_empty()).then_some((id, title))
+        })
+        .collect()
+}
+
+fn read_installations_jsonl(
+    path: &Path,
+    titles: &HashMap<String, String>,
+) -> eyre::Result<Vec<ManifestItem>> {
+    let file = File::open(path).map_err(|err| {
+        eyre::format_err!("Could not read installations at: {:?} error: {:?}", path, err)
+    })?;
+    Ok(parse_installations_reader(BufReader::new(file), titles))
+}
+
+fn parse_installations_reader<R: BufRead>(
+    reader: R,
+    titles: &HashMap<String, String>,
+) -> Vec<ManifestItem> {
+    // installations.jsonl is append-only: later records for the same installationId supersede earlier ones.
+    let mut latest_by_id: HashMap<String, InstallationRecord> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for line in reader.lines().map_while(Result::ok) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(record) = serde_json::from_str::<InstallationRecord>(trimmed) {
+            if !latest_by_id.contains_key(&record.installation_id) {
+                order.push(record.installation_id.clone());
+            }
+            latest_by_id.insert(record.installation_id.clone(), record);
+        }
+    }
+
+    let dlc_parents: HashSet<String> = latest_by_id
+        .values()
+        .filter(|r| r.complete)
+        .filter_map(|r| r.parent_installation_id.clone())
+        .collect();
+
+    order
+        .into_iter()
+        .filter_map(|id| latest_by_id.remove(&id))
+        .filter(|r| r.complete && r.parent_installation_id.is_none() && !r.launch_executable.is_empty())
+        .map(|r| {
+            let display_name = titles
+                .get(&r.item_id)
+                .cloned()
+                .or_else(|| {
+                    Path::new(&r.dir)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| r.artifact_id.clone());
+
+            let expected_dlc = dlc_parents
+                .contains(&r.installation_id)
+                .then(|| HashMap::from([(String::from("dlc"), true)]));
+
+            ManifestItem {
+                launch_executable: r.launch_executable,
+                manifest_location: r.dir.clone(),
+                display_name,
+                install_location: r.dir,
+                app_name: r.artifact_id,
+                catalog_namespace: r.namespace,
+                catalog_item_id: r.item_id,
+                is_managed: false,
+                expected_dlc,
+                safe_launch: false,
+                launcher_path: None,
+                compat_folder: None,
+            }
+        })
+        .collect()
 }
 
 fn is_game_installed(manifest: &ManifestItem) -> bool {
@@ -100,21 +244,32 @@ fn replace_with_dosdevices(compat_folder: &Path, location: &str) -> String {
     }
 }
 
-//Commented out because it will change from machine to machine
-// #[cfg(test)]
-// pub mod test{
-//     use super::guess_default_launcher_location;
-//     use super::launcher_location_from_registry;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
 
-//     #[test]
-//     pub fn test_launcher_registry(){
-//         let launcher = launcher_location_from_registry();
-//         assert_eq!(Some(std::path::Path::new("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe").to_path_buf()),launcher);
-//     }
+    #[test]
+    fn parses_installations_jsonl_and_resolves_titles_and_dlc() {
+        let jsonl = r#"{"version":1,"writtenAt":"2026-12-15T00:01:10Z","entries":4}
+{"installationId":"GAME1","complete":false,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"tld.exe"}
+{"installationId":"GAME1","complete":true,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"item1","artifactId":"art1","launchExecutable":"tld.exe"}
+{"installationId":"DLC1","complete":true,"dir":"D:\\Epic Games\\TheLongDark","platform":"Windows","namespace":"ns1","itemId":"dlc_item","artifactId":"dlc_art","parentInstallationId":"GAME1","launchExecutable":""}
+{"installationId":"GAME2","complete":true,"dir":"D:\\Epic Games\\Control","platform":"Windows","namespace":"calluna","itemId":"item2","artifactId":"Calluna","launchExecutable":"Control.exe"}
+{"installationId":"INCOMPLETE","complete":false,"dir":"D:\\Epic Games\\Pending","platform":"Windows","namespace":"ns3","itemId":"item3","artifactId":"art3","launchExecutable":"pending.exe"}
+"#;
 
-//     #[test]
-//     pub fn test_launcher_guess(){
-//         let launcher = guess_default_launcher_location();
-//         assert_eq!(std::path::Path::new("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe").to_path_buf(),launcher);
-//     }
-// }
+        let titles = HashMap::from([(String::from("item1"), String::from("The Long Dark"))]);
+        let items = parse_installations_reader(Cursor::new(jsonl), &titles);
+
+        assert_eq!(items.len(), 2);
+
+        assert_eq!(items[0].display_name, "The Long Dark");
+        assert_eq!(items[0].launch_executable, "tld.exe");
+        assert!(items[0].expected_dlc.is_some());
+
+        assert_eq!(items[1].display_name, "Control");
+        assert_eq!(items[1].launch_executable, "Control.exe");
+        assert!(items[1].expected_dlc.is_none());
+    }
+}
