@@ -268,14 +268,16 @@ mod tests {
         let titles = HashMap::from([(String::from("item1"), String::from("The Long Dark"))]);
         let items = parse_installations_reader(Cursor::new(jsonl), &titles);
 
-        assert_eq!(items.len(), 2);
+        let [first, second] = items.as_slice() else {
+            panic!("expected 2 items, got {}", items.len());
+        };
 
-        assert_eq!(items[0].display_name, "The Long Dark");
-        assert_eq!(items[0].launch_executable, "tld.exe");
-        assert!(items[0].expected_dlc.is_some());
+        assert_eq!(first.display_name, "The Long Dark");
+        assert_eq!(first.launch_executable, "tld.exe");
+        assert!(first.expected_dlc.is_some());
 
-        assert_eq!(items[1].display_name, "Control");
-        assert_eq!(items[1].launch_executable, "Control.exe");
-        assert!(items[1].expected_dlc.is_none());
+        assert_eq!(second.display_name, "Control");
+        assert_eq!(second.launch_executable, "Control.exe");
+        assert!(second.expected_dlc.is_none());
     }
 }
